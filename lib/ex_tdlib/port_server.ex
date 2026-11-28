@@ -24,6 +24,11 @@ defmodule ExTDLib.PortServer do
   @type client_id :: pos_integer()
 
   @doc false
+  def child_spec(opts) do
+    %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}, shutdown: close_timeout_ms() + 2_000}
+  end
+
+  @doc false
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
   end
@@ -196,8 +201,17 @@ defmodule ExTDLib.PortServer do
 
   @impl true
   def terminate(_reason, %{port: port}) when is_port(port) do
-    # Closing stdin makes tdlib_port close its remaining clients and exit.
+    os_pid =
+      case Port.info(port, :os_pid) do
+        {:os_pid, pid} -> pid
+        nil -> nil
+      end
+
+    # Closing stdin makes tdlib_port close its remaining clients and exit. Wait for it:
+    # a new port must not open the same databases while the old one still holds their locks.
     Port.close(port)
+    if os_pid, do: wait_os_exit(os_pid, System.monotonic_time(:millisecond) + close_timeout_ms() + 1_000)
+    :ok
   catch
     _, _ -> :ok
   end
@@ -214,7 +228,7 @@ defmodule ExTDLib.PortServer do
         "--verbosity",
         to_string(Application.get_env(:ex_tdlib, :tdlib_verbosity, 1)),
         "--close-timeout",
-        to_string(Application.get_env(:ex_tdlib, :close_timeout_seconds, 10))
+        to_string(div(close_timeout_ms(), 1000))
       ]
 
       port =
@@ -232,6 +246,22 @@ defmodule ExTDLib.PortServer do
     else
       Logger.error("ex_tdlib: tdlib_port not found at #{path}; run `mix ex_tdlib.install` or set :port_path")
       {:error, {:port_not_found, path}}
+    end
+  end
+
+  defp close_timeout_ms, do: Application.get_env(:ex_tdlib, :close_timeout_seconds, 10) * 1000
+
+  defp wait_os_exit(os_pid, deadline) do
+    cond do
+      not File.exists?("/proc/#{os_pid}") ->
+        :ok
+
+      System.monotonic_time(:millisecond) > deadline ->
+        :timeout
+
+      true ->
+        Process.sleep(20)
+        wait_os_exit(os_pid, deadline)
     end
   end
 

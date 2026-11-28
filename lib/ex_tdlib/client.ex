@@ -46,7 +46,8 @@ defmodule ExTDLib.Client do
     next_extra: 1,
     backoff: 200,
     attached_once?: false,
-    rate_windows: %{}
+    rate_windows: %{},
+    parameter_retries: 0
   ]
 
   @doc false
@@ -207,6 +208,12 @@ defmodule ExTDLib.Client do
 
   def handle_info(:attach, state), do: {:noreply, attach(state)}
 
+  def handle_info(:retry_parameters, %{auth_state: :wait_tdlib_parameters} = state) do
+    {:noreply, auto_auth(:wait_tdlib_parameters, state)}
+  end
+
+  def handle_info(:retry_parameters, state), do: {:noreply, state}
+
   def handle_info(:stop_timeout, %{stopping: from} = state) when from != nil do
     GenServer.reply(from, :ok)
     {:stop, :normal, state}
@@ -254,6 +261,7 @@ defmodule ExTDLib.Client do
             port: port,
             port_monitor: ref,
             port_server_pid: server_pid,
+            parameter_retries: 0,
             backoff: 200,
             auth_state: nil,
             auth_object: nil
@@ -355,11 +363,17 @@ defmodule ExTDLib.Client do
   end
 
   defp handle_response({:internal, tag}, method, {:error, error}, state) do
-    Logger.warning(
-      "ex_tdlib #{inspect(state.name)}: #{method} (#{inspect(tag)}) failed: #{error.code} #{error.message}"
-    )
+    if tag == :set_tdlib_parameters and lock_error?(error, state) do
+      # The database is still locked by a previous port process that is closing: retry.
+      Process.send_after(self(), :retry_parameters, 500)
+      {:noreply, %{state | parameter_retries: state.parameter_retries + 1}}
+    else
+      Logger.warning(
+        "ex_tdlib #{inspect(state.name)}: #{method} (#{inspect(tag)}) failed: #{error.code} #{error.message}"
+      )
 
-    {:noreply, notify(state, {:error, method, error})}
+      {:noreply, notify(state, {:error, method, error})}
+    end
   end
 
   defp handle_response({:internal, _tag}, _method, {:ok, _}, state), do: {:noreply, state}
@@ -367,6 +381,10 @@ defmodule ExTDLib.Client do
   defp handle_response(from, _method, result, state) do
     GenServer.reply(from, result)
     {:noreply, state}
+  end
+
+  defp lock_error?(%Error{message: message}, state) do
+    state.parameter_retries < 20 and state.auth_state == :wait_tdlib_parameters and message =~ ~r/lock/i
   end
 
   defp handle_auth_state(%{"@type" => type} = auth, state) do
