@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The fake port used by unit tests needs OTP 27+ (json module).
+          - elixir: "1.17"
+            otp: "27"
+          - elixir: "1.19"
+            otp: "28"
+            lint: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: mix-${{ runner.os }}-${{ matrix.elixir }}-${{ matrix.otp }}-${{ hashFiles('mix.lock') }}
+      - run: mix deps.get
+      - run: mix format --check-formatted
+        if: matrix.lint
+      - run: mix compile --warnings-as-errors
+      - run: mix test
+      - run: mix docs
+        if: matrix.lint
+      - run: mix hex.build
+        if: matrix.lint
+
+  integration:
+    # Real tdlib_port from the GitHub release, Telegram test DC.
+    name: Integration (TDLib, test DC)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.19"
+          otp-version: "28"
+      - run: mix deps.get
+      - run: mix ex_tdlib.install
+      - run: mix test
+        env:
+          EX_TDLIB_INTEGRATION: "1"
+          TG_TEST_API_ID: ${{ secrets.TG_TEST_API_ID }}
+          TG_TEST_API_HASH: ${{ secrets.TG_TEST_API_HASH }}
