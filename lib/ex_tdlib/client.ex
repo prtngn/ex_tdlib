@@ -97,8 +97,8 @@ defmodule ExTDLib.Client do
   def handle_continue(:attach, state), do: {:noreply, attach(state)}
 
   @impl true
-  def handle_call({:call, request, timeout}, from, state) do
-    {:noreply, send_request(state, request, from, timeout)}
+  def handle_call({:call, method, body, timeout}, from, state) do
+    {:noreply, send_prepared(state, method, body, from, timeout)}
   end
 
   def handle_call({:subscribe, pid}, _from, state) do
@@ -153,8 +153,8 @@ defmodule ExTDLib.Client do
   end
 
   @impl true
-  def handle_cast({:send, request}, state) do
-    send_raw(state, request)
+  def handle_cast({:send, body}, state) do
+    if state.client_id, do: PortServer.send_request(state.port, state.client_id, Codec.without_extra(body))
     {:noreply, state}
   end
 
@@ -284,17 +284,21 @@ defmodule ExTDLib.Client do
 
   ## Requests
 
-  defp send_request(%{client_id: nil} = state, _request, from, _timeout) do
+  # Requests the client sends on its own (trusted maps).
+  defp send_request(state, request, from, timeout) do
+    {:ok, method, body} = Codec.prepare(request)
+    send_prepared(state, method, body, from, timeout)
+  end
+
+  defp send_prepared(%{client_id: nil} = state, _method, _body, from, _timeout) do
     reply_to(from, {:error, :port_down})
     state
   end
 
-  defp send_request(state, request, from, timeout) do
-    request = stringify_type(request)
+  defp send_prepared(state, method, body, from, timeout) do
     extra = state.next_extra
-    method = Map.get(request, "@type")
 
-    case PortServer.send_request(state.port, state.client_id, Codec.encode!(Map.put(request, "@extra", extra))) do
+    case PortServer.send_request(state.port, state.client_id, Codec.with_extra(body, extra)) do
       :ok ->
         timer = Process.send_after(self(), {:call_timeout, extra}, timeout)
         entry = {from, timer, method, System.monotonic_time()}
@@ -306,20 +310,9 @@ defmodule ExTDLib.Client do
     end
   end
 
-  defp send_raw(%{client_id: nil}, _request), do: {:error, :port_down}
-
   defp send_raw(state, request) do
-    PortServer.send_request(state.port, state.client_id, Codec.encode!(stringify_type(request)))
-  end
-
-  defp stringify_type(request) do
-    request = Map.new(request, fn {k, v} -> {to_string(k), v} end)
-
-    case request do
-      %{"@type" => type} when is_atom(type) -> %{request | "@type" => Atom.to_string(type)}
-      %{"@type" => type} when is_binary(type) -> request
-      _ -> raise ArgumentError, "a TDLib request must have an \"@type\" key, got: #{inspect(Map.keys(request))}"
-    end
+    {:ok, _method, body} = Codec.prepare(request)
+    PortServer.send_request(state.port, state.client_id, Codec.without_extra(body))
   end
 
   ## Output

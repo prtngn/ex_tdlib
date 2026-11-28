@@ -65,12 +65,14 @@ defmodule ExTDLib do
   [TDLib API reference](https://core.telegram.org/tdlib/docs/td__api_8h.html).
   """
 
-  alias ExTDLib.{Client, Error, PortServer}
+  alias ExTDLib.{Client, Codec, Error, PortServer}
 
   @typedoc "A client name given in `:name`, or its pid."
   @type client :: term()
 
-  @type result :: {:ok, map()} | {:error, Error.t() | :timeout | :port_down | :closed | :not_found}
+  @type result ::
+          {:ok, map()}
+          | {:error, Error.t() | :timeout | :port_down | :closed | :not_found | {:invalid_request, term()}}
 
   @default_timeout 30_000
 
@@ -105,9 +107,10 @@ defmodule ExTDLib do
   """
   @spec call(client(), map(), timeout()) :: result()
   def call(client, request, timeout \\ @default_timeout) when is_map(request) do
-    with {:ok, pid} <- resolve(client) do
+    with {:ok, method, body} <- Codec.prepare(request),
+         {:ok, pid} <- resolve(client) do
       try do
-        GenServer.call(pid, {:call, request, timeout}, timeout + 5_000)
+        GenServer.call(pid, {:call, method, body, timeout}, timeout + 5_000)
       catch
         :exit, {:timeout, _} -> {:error, :timeout}
         :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] -> {:error, :closed}
@@ -117,9 +120,11 @@ defmodule ExTDLib do
   end
 
   @doc "Sends a request without waiting for a response (any response is dropped)."
-  @spec send(client(), map()) :: :ok | {:error, :not_found}
+  @spec send(client(), map()) :: :ok | {:error, :not_found | {:invalid_request, term()}}
   def send(client, request) when is_map(request) do
-    with {:ok, pid} <- resolve(client), do: GenServer.cast(pid, {:send, request})
+    with {:ok, _method, body} <- Codec.prepare(request),
+         {:ok, pid} <- resolve(client),
+         do: GenServer.cast(pid, {:send, body})
   end
 
   @doc """

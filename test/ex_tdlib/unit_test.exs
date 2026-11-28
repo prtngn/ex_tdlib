@@ -62,6 +62,14 @@ defmodule ExTDLib.UnitTest do
                Codec.decode(~s({"@type":"somethingNew","order":"1","x":{"y":"2"}}))
     end
 
+    test "prepares requests in the caller and splices @extra" do
+      assert {:ok, "getMe", body} = Codec.prepare(%{"@type": :getMe, "@extra": 5})
+      assert Jason.decode!(IO.iodata_to_binary(Codec.with_extra(body, 7))) == %{"@type" => "getMe", "@extra" => 7}
+      assert Jason.decode!(IO.iodata_to_binary(Codec.without_extra(body))) == %{"@type" => "getMe"}
+      assert {:error, {:invalid_request, :missing_type}} = Codec.prepare(%{"x" => 1})
+      assert {:error, {:invalid_request, _}} = Codec.prepare(%{"@type" => "x", "pid" => self()})
+    end
+
     test "leaves non-numeric strings in int64 fields alone" do
       assert %{"order" => "abc"} = Codec.normalize_int64(%{"@type" => "chatPosition", "order" => "abc"})
     end

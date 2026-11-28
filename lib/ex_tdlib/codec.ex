@@ -30,6 +30,47 @@ defmodule ExTDLib.Codec do
   def encode!(request) when is_map(request), do: Jason.encode_to_iodata!(request)
 
   @doc """
+  Validates and encodes a request in the caller's process.
+
+  Returns the method name and the JSON object without its opening brace, so that the
+  client can prepend `@extra` cheaply with `with_extra/2`. Keys may be atoms;
+  `"@type"` is required.
+  """
+  @spec prepare(map()) :: {:ok, String.t(), binary()} | {:error, {:invalid_request, term()}}
+  def prepare(request) when is_map(request) do
+    request = Map.new(request, fn {key, value} -> {to_string(key), value} end)
+
+    with {:ok, type} <- request_type(request),
+         {:ok, "{" <> body} <- encode(request |> Map.put("@type", type) |> Map.delete("@extra")) do
+      {:ok, type, body}
+    end
+  end
+
+  def prepare(other), do: {:error, {:invalid_request, {:not_a_map, other}}}
+
+  @doc "Builds the final JSON of a prepared request with the given `@extra`."
+  @spec with_extra(binary(), integer()) :: iodata()
+  def with_extra(body, extra), do: [~s({"@extra":), Integer.to_string(extra), ?, | body]
+
+  @doc "Builds the final JSON of a prepared request without `@extra`."
+  @spec without_extra(binary()) :: iodata()
+  def without_extra(body), do: [?{ | body]
+
+  defp request_type(%{"@type" => type}) when is_binary(type) and type != "", do: {:ok, type}
+
+  defp request_type(%{"@type" => type}) when is_atom(type) and type not in [nil, true, false],
+    do: {:ok, Atom.to_string(type)}
+
+  defp request_type(_), do: {:error, {:invalid_request, :missing_type}}
+
+  defp encode(request) do
+    case Jason.encode(request) do
+      {:ok, json} -> {:ok, json}
+      {:error, error} -> {:error, {:invalid_request, error}}
+    end
+  end
+
+  @doc """
   Converts `int64` fields declared in the schema from strings to integers, recursively.
 
       iex> ExTDLib.Codec.normalize_int64(%{"@type" => "chatPosition", "order" => "42", "list" => %{"@type" => "chatListMain"}})
