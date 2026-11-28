@@ -1,0 +1,11 @@
+/_build/
+/deps/
+/doc/
+/cover/
+/_tdlib/
+/priv/native/
+/c_src/build/
+*.ez
+ex_tdlib-*.tar
+erl_crash.dump
+/tmp/
