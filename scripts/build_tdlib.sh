@@ -16,6 +16,28 @@ PREFIX="${1:-$ROOT/_tdlib/install}"
 SRC="${TDLIB_SRC:-$ROOT/_tdlib/src}"
 JOBS="${JOBS:-$(nproc)}"
 
+# OpenSSL is built from source and linked statically: distribution static libraries
+# may depend on extra libraries (e.g. zstd) and tie the binary to one distribution.
+OPENSSL_VERSION="3.5.9"
+OPENSSL_SHA256="603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a"
+OPENSSL_PREFIX="$PREFIX/openssl"
+
+if [ ! -f "$OPENSSL_PREFIX/lib/libcrypto.a" ]; then
+  work="$(dirname "$SRC")/openssl"
+  rm -rf "$work" && mkdir -p "$work"
+  curl -fsSL -o "$work/openssl.tar.gz" \
+    "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz"
+  echo "$OPENSSL_SHA256  $work/openssl.tar.gz" | sha256sum -c -
+  tar -C "$work" -xzf "$work/openssl.tar.gz"
+  (
+    cd "$work/openssl-$OPENSSL_VERSION"
+    ./Configure --prefix="$OPENSSL_PREFIX" --libdir=lib --openssldir=/etc/ssl \
+      no-shared no-module no-tests no-docs no-zstd no-brotli no-comp no-legacy -fPIC
+    make -j "$JOBS" build_libs
+    make install_dev
+  )
+fi
+
 if [ ! -d "$SRC/.git" ]; then
   git init -q "$SRC"
   git -C "$SRC" remote add origin https://github.com/tdlib/td.git
@@ -32,6 +54,10 @@ cmake -S "$SRC" -B "$SRC/build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$PREFIX" \
   -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+  -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
+  -DOPENSSL_INCLUDE_DIR="$OPENSSL_PREFIX/include" \
+  -DOPENSSL_CRYPTO_LIBRARY="$OPENSSL_PREFIX/lib/libcrypto.a" \
+  -DOPENSSL_SSL_LIBRARY="$OPENSSL_PREFIX/lib/libssl.a" \
   -DOPENSSL_USE_STATIC_LIBS=TRUE \
   -DZLIB_USE_STATIC_LIBS=ON \
   -DTD_ENABLE_LTO=OFF \
@@ -42,5 +68,5 @@ cmake --build "$SRC/build" --target install -j "$JOBS"
 mkdir -p "$PREFIX/share/td"
 cp "$SRC/td/generate/scheme/td_api.tl" "$PREFIX/share/td/td_api.tl"
 cp "$SRC/LICENSE_1_0.txt" "$PREFIX/share/td/LICENSE_1_0.txt"
-echo "$TDLIB_VERSION $TDLIB_COMMIT" > "$PREFIX/share/td/VERSION"
+echo "$TDLIB_VERSION $TDLIB_COMMIT openssl-$OPENSSL_VERSION" > "$PREFIX/share/td/VERSION"
 echo "TDLib $TDLIB_VERSION installed into $PREFIX"

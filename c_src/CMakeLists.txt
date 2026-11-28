@@ -5,6 +5,15 @@ project(tdlib_port LANGUAGES CXX)
 # produced by scripts/build_tdlib.sh or unpacked from a tdlib-*.tar.gz release asset.
 set(OPENSSL_USE_STATIC_LIBS TRUE)
 set(ZLIB_USE_STATIC_LIBS ON)
+# scripts/build_tdlib.sh installs a static OpenSSL into <prefix>/openssl.
+if(NOT OPENSSL_ROOT_DIR)
+  foreach(prefix IN LISTS CMAKE_PREFIX_PATH)
+    if(EXISTS "${prefix}/openssl/lib/libcrypto.a")
+      set(OPENSSL_ROOT_DIR "${prefix}/openssl")
+    endif()
+  endforeach()
+endif()
+
 find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(ZLIB REQUIRED)
