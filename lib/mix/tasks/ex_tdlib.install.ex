@@ -75,6 +75,8 @@ defmodule Mix.Tasks.ExTdlib.Install do
   end
 
   defp download!(url) do
+    # Mix prunes the code path to the project's applications; add what the download needs.
+    Enum.each([:crypto, :public_key, :ssl, :inets], &Mix.ensure_application!/1)
     {:ok, _} = Application.ensure_all_started([:inets, :ssl])
     configure_proxy()
 
