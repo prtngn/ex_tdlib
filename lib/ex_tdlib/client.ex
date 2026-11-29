@@ -165,7 +165,12 @@ defmodule ExTDLib.Client do
         handle_object(object, state)
 
       {:error, error} ->
-        Logger.warning("ex_tdlib #{inspect(state.name)}: cannot decode TDLib output: #{inspect(error)}")
+        # The error holds the whole JSON (message text): log its position and size only.
+        Logger.warning(
+          "ex_tdlib #{inspect(state.name)}: cannot decode TDLib output " <>
+            "(#{byte_size(json)} bytes, #{decode_error_position(error)})"
+        )
+
         {:noreply, state}
     end
   end
@@ -246,7 +251,14 @@ defmodule ExTDLib.Client do
     status
     |> Map.update(:state, nil, &redact_state/1)
     |> redact_message()
+    |> Map.update(:log, [], fn log -> Enum.map(log, &redact_log_entry/1) end)
   end
+
+  defp redact_log_entry(entry) when is_tuple(entry) do
+    entry |> Tuple.to_list() |> Enum.map(&redact_last_message/1) |> List.to_tuple()
+  end
+
+  defp redact_log_entry(entry), do: entry
 
   defp redact_state(%__MODULE__{} = state) do
     %{
@@ -523,6 +535,9 @@ defmodule ExTDLib.Client do
       timeout -> :timeout
     end
   end
+
+  defp decode_error_position(%{position: position}), do: "error at position #{position}"
+  defp decode_error_position(_error), do: "invalid JSON"
 
   defp redact(nil), do: nil
   defp redact(_), do: "**redacted**"

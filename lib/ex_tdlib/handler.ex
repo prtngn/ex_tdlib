@@ -7,6 +7,11 @@ defmodule ExTDLib.Handler do
   `ExTDLib.call/3` on the same client (that would deadlock). Hand work over to other
   processes instead, or subscribe a process with `ExTDLib.subscribe/1`.
 
+  Callbacks must not crash on the content of an update: `format_status/1` keeps message
+  text out of the client's state and last message in a crash report, but the crash
+  reason (a `FunctionClauseError` or `MatchError`) carries the term that failed to match,
+  and it is logged as is. Match the updates you handle and ignore the rest.
+
       defmodule MyHandler do
         use ExTDLib.Handler
 

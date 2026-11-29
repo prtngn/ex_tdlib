@@ -95,6 +95,33 @@ defmodule ExTDLib.ClientTest do
     end
   end
 
+  test "the sys log of a client is redacted" do
+    status =
+      ExTDLib.Client.format_status(%{
+        log: [{:in, {:ex_tdlib_port, 1, ~s({"text":"secret-text"})}}, {:in, {:"$gen_cast", {:send, "secret-text"}}}]
+      })
+
+    refute inspect(status, limit: :infinity) =~ "secret-text"
+  end
+
+  test "TDLib output, execute requests and the sys log are redacted from the port server status" do
+    redact = &ExTDLib.PortServer.format_status/1
+    port = :erlang.list_to_port(~c"#Port<0.1>")
+    from = {self(), make_ref()}
+
+    for message <- [
+          {port, {:data, <<0, 7::32, ~s({"text":"secret-text"})::binary>>}},
+          {port, {:data, <<3, 9::32, ~s({"text":"secret-text"})::binary>>}},
+          {:"$gen_call", from, {:execute, ~s({"@type":"parseTextEntities","text":"secret-text"})}}
+        ] do
+      text = inspect(redact.(%{message: message, log: [{:in, message}]}), limit: :infinity)
+      refute text =~ "secret-text"
+    end
+
+    assert {_, {:data, {0, 7, "**redacted**"}}} =
+             ExTDLib.PortServer.redact_message({port, {:data, <<0, 7::32, "{}">>}})
+  end
+
   test "atom keys, int64 normalization, unknown updates" do
     name = unique()
     start(name, bot_token: "t")
