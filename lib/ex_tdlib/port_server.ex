@@ -199,6 +199,30 @@ defmodule ExTDLib.PortServer do
   def handle_info({:EXIT, _other, reason}, state), do: {:stop, reason, state}
   def handle_info(_msg, state), do: {:noreply, state}
 
+  # TDLib output (`<<0, client_id, json>>`: updates of every account), `execute` answers
+  # and `execute` requests (e.g. `parseTextEntities` with the text being sent) never go
+  # into a crash report or a `:sys` log; the tag and the client id or ref are kept.
+  @impl true
+  def format_status(status) do
+    status
+    |> Map.update(:message, nil, &redact_message/1)
+    |> Map.update(:log, [], fn log -> Enum.map(log, &redact_log_entry/1) end)
+  end
+
+  @doc false
+  def redact_message({port, {:data, <<tag, id::32, _rest::binary>>}}) when tag in [0, 3],
+    do: {port, {:data, {tag, id, "**redacted**"}}}
+
+  def redact_message({:"$gen_call", from, {:execute, _json}}), do: {:"$gen_call", from, {:execute, "**redacted**"}}
+  def redact_message({:execute, _json}), do: {:execute, "**redacted**"}
+  def redact_message(message), do: message
+
+  defp redact_log_entry(entry) when is_tuple(entry) do
+    entry |> Tuple.to_list() |> Enum.map(&redact_message/1) |> List.to_tuple()
+  end
+
+  defp redact_log_entry(entry), do: entry
+
   @impl true
   def terminate(_reason, %{port: port}) when is_port(port) do
     os_pid =
