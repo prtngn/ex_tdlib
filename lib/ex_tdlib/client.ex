@@ -237,16 +237,42 @@ defmodule ExTDLib.Client do
     _, _ -> :ok
   end
 
+  # A crash report prints the state and the last message. Neither may show a
+  # secret or conversation content: the bot token, the database key, a
+  # request body (a 2FA password, a message to send), TDLib's raw output (a
+  # received message) or the authorization object (a QR login link).
   @impl true
   def format_status(status) do
-    Map.update(status, :state, nil, fn
-      %__MODULE__{} = state ->
-        %{state | bot_token: redact(state.bot_token), parameters: redact_parameters(state.parameters)}
-
-      other ->
-        other
-    end)
+    status
+    |> Map.update(:state, nil, &redact_state/1)
+    |> redact_message()
   end
+
+  defp redact_state(%__MODULE__{} = state) do
+    %{
+      state
+      | bot_token: redact(state.bot_token),
+        parameters: redact_parameters(state.parameters),
+        auth_object: redact_auth_object(state.auth_object)
+    }
+  end
+
+  defp redact_state(other), do: other
+
+  defp redact_message(%{message: message} = status), do: %{status | message: redact_last_message(message)}
+  defp redact_message(status), do: status
+
+  defp redact_last_message({:"$gen_call", from, {:call, method, _body, timeout}}),
+    do: {:"$gen_call", from, {:call, method, "**redacted**", timeout}}
+
+  defp redact_last_message({:"$gen_cast", {:send, _body}}), do: {:"$gen_cast", {:send, "**redacted**"}}
+
+  defp redact_last_message({:ex_tdlib_port, client_id, _json}), do: {:ex_tdlib_port, client_id, "**redacted**"}
+
+  defp redact_last_message(message), do: message
+
+  defp redact_auth_object(%{"@type" => type}), do: %{"@type" => type}
+  defp redact_auth_object(other), do: redact(other)
 
   ## Attaching to the port
 

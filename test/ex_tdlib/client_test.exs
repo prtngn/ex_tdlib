@@ -66,6 +66,35 @@ defmodule ExTDLib.ClientTest do
     refute status =~ ~s("hash")
   end
 
+  test "the last message and the authorization object are redacted from the process status" do
+    redact = &ExTDLib.Client.format_status/1
+    from = {self(), make_ref()}
+
+    status =
+      redact.(%{
+        state: %ExTDLib.Client{
+          auth_object: %{
+            "@type" => "authorizationStateWaitOtherDeviceConfirmation",
+            "link" => "tg://login?token=secret-qr"
+          }
+        },
+        message: {:"$gen_call", from, {:call, "checkAuthenticationPassword", ~s({"password":"secret-pw"}), 5_000}}
+      })
+
+    text = inspect(status, limit: :infinity)
+    refute text =~ "secret-qr"
+    refute text =~ "secret-pw"
+    assert text =~ "checkAuthenticationPassword"
+    assert text =~ "authorizationStateWaitOtherDeviceConfirmation"
+
+    for message <- [
+          {:"$gen_cast", {:send, ~s({"text":"secret-text"})}},
+          {:ex_tdlib_port, 1, ~s({"text":"secret-text"})}
+        ] do
+      refute inspect(redact.(%{message: message})) =~ "secret-text"
+    end
+  end
+
   test "atom keys, int64 normalization, unknown updates" do
     name = unique()
     start(name, bot_token: "t")

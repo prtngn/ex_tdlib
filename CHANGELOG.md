@@ -11,7 +11,9 @@ First release of the rewrite (MIT). Not compatible with the AGPL `ex_tdlib` 0.0.
   supervisor.
 - `ExTDLib.Client`: one supervised process per account, registered by name; `call/3` with
   `@extra` correlation and per-call timeouts; subscribers and `ExTDLib.Handler`; re-attaches
-  and restores the session after a port restart; secrets redacted from process status.
+  and restores the session after a port restart; secrets redacted from process status
+  (token, database key, the last message — request bodies, TDLib output — and the
+  authorization object, which may hold a QR login link).
 - `ExTDLib.Auth`: phone/code/2FA, QR, registration, email, bot token, log out.
 - Mandatory TDLib database encryption (`:database_encryption_key`).
 - Runtime configuration of the port path (`:port_path`, `EX_TDLIB_PORT_PATH`).
